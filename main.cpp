@@ -2,7 +2,13 @@
 #include "XO_Game.h"
 #include "Numerical-XO.h"
 #include "Infinite_Board.h"
+#include "SUS.h"
+#include "Four-in-a-row.h"
+#include "memory_game.h"
+#include "FiveByFive.h"
+#include "WORD.h"
 #include <iostream>
+
 
 void infinite_board()
 {
@@ -21,6 +27,47 @@ void numerical_xo()
     bgf::GameEngine<int> game(board, players, ui);
     game.run();
 }
+void sus_game()
+{
+	auto ui = std::make_shared<SUS_ConsoleUI>();
+	auto board = std::make_shared<SUS_Board>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
+void four_in_a_row()
+{
+	auto ui = std::make_shared<Four_ConsoleUI>();
+	auto board = std::make_shared<Four_In_A_Row>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
+void play_memory() {
+    auto ui = std::make_shared<MemoryConsoleUI>();
+    auto board = std::make_shared<MemoryBoard>();
+    auto players = ui->setup_players();
+
+    bgf::GameEngine<char> game(board, players, ui);
+    game.run();
+}
+void play_five_by_five() {
+	auto ui = std::make_shared<FiveByFiveConsoleUI>();
+	auto board = std::make_shared<FiveByFiveBoard>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
+void play_word_game() {
+	auto ui = std::make_shared<WordConsoleUI>();
+	auto board = std::make_shared<WordBoard>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
+
+
+
 
 int main() {
     while (true) {
@@ -29,6 +76,13 @@ int main() {
             << "==============================\n"
             << "1. Numerical-XO\n"
             << "2. Infinite_Board\n"
+            << "3. Memory Game\n"
+            << "4. SUS\n"
+            << "5. Four-in-a-row\n"
+			<< "6. Five-by-Five\n"
+			<< "7. Word Game\n"
+
+
             << "0. Exit\n"
             << "Choose a game: ";
 
@@ -48,6 +102,22 @@ int main() {
         case 2:
             infinite_board();
             break;
+		case 3:
+            play_memory();
+			break;
+		case 4:
+            sus_game();
+			break;
+		case 5:
+            four_in_a_row();
+			break;
+		case 6:
+			play_five_by_five();
+			break;
+		case 7:
+			play_word_game();
+			break;
+
         default:
             std::cout << "Invalid choice. Try again.\n";
             break;
