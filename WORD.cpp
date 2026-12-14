@@ -205,11 +205,3 @@ std::optional<bgf::Move<char>> WordConsoleUI::get_human_move(const bgf::Player<c
     symbol = std::toupper(static_cast<unsigned char>(symbol));
     return bgf::Move<char>(x, y, symbol);
 }
-
-//while (!(std::cin >> r >> c >> code) || r < 0 || r > 9 ||
-// !std::isalpha(static_cast<unsigned char>(code))) {
-//    std::cin.clear();
-//   std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
-// std::cout << "Invalid input. Try again: ";
-//  }
-//code = std::toupper(static_cast<unsigned char>(code));
