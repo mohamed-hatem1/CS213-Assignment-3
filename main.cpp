@@ -7,6 +7,10 @@
 #include "memory_game.h"
 #include "FiveByFive.h"
 #include "WORD.h"
+#include "Misere_game.h"
+#include "Diamond_Game.h"
+#include "FourByFour_Game.h"
+#include "Pyramid_Game.h"
 #include <iostream>
 
 
@@ -51,39 +55,66 @@ void play_memory() {
     bgf::GameEngine<char> game(board, players, ui);
     game.run();
 }
-void play_five_by_five() {
+void five_by_five() {
 	auto ui = std::make_shared<FiveByFiveConsoleUI>();
 	auto board = std::make_shared<FiveByFiveBoard>();
 	auto players = ui->setup_players();
 	bgf::GameEngine<char> game(board, players, ui);
 	game.run();
 }
-void play_word_game() {
+void word_game() {
 	auto ui = std::make_shared<WordConsoleUI>();
 	auto board = std::make_shared<WordBoard>();
 	auto players = ui->setup_players();
 	bgf::GameEngine<char> game(board, players, ui);
 	game.run();
 }
-
-
-
+void misere_game() {
+	auto ui = std::make_shared<MisereConsoleUI>();
+	auto board = std::make_shared<MisereBoard>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
+void diamond_game() {
+	auto ui = std::make_shared<DiamondConsoleUI>();
+	auto board = std::make_shared<DiamondBoard>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
+void four_by_four() {
+	auto ui = std::make_shared<FourByFourUI>();
+	auto board = std::make_shared<FourByFourBoard>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
+void pyramid_game() {
+	auto ui = std::make_shared<PyramidConsoleUI>();
+	auto board = std::make_shared<PyramidBoard>();
+	auto players = ui->setup_players();
+	bgf::GameEngine<char> game(board, players, ui);
+	game.run();
+}
 
 int main() {
-    while (true) {
-        std::cout << "\n==============================\n"
-            << "   FCAI Board Games Menu\n"
-            << "==============================\n"
-            << "1. Numerical-XO\n"
-            << "2. Infinite_Board\n"
-            << "3. Memory Game\n"
-            << "4. SUS\n"
-            << "5. Four-in-a-row\n"
-			<< "6. Five-by-Five\n"
-			<< "7. Word Game\n"
-
-
-            << "0. Exit\n"
+	while (true) {
+		std::cout << "\n==============================\n"
+			<< "   FCAI Board Games Menu\n"
+			<< "==============================\n"
+			<< "1.Numerical-XO\n"
+			<< "2.Infinite_Board\n"
+			<< "3.Memory Game\n"
+			<< "4.SUS\n"
+			<< "5.Four-in-a-row\n"
+			<< "6.Five-by-Five\n"
+			<< "7.Word Game\n"
+			<< "8.Misere Game\n"
+			<< "9.Diamond Game\n"
+			<< "10.Four-by-Four\n"
+			<< "11.Pyramid Game\n"
+            << "0.Exit\n"
             << "Choose a game: ";
 
         int choice;
@@ -112,12 +143,23 @@ int main() {
             four_in_a_row();
 			break;
 		case 6:
-			play_five_by_five();
+			five_by_five();
 			break;
 		case 7:
-			play_word_game();
+			word_game();
 			break;
-
+		case 8:
+			misere_game();
+			break;
+		case 9:
+			diamond_game();
+			break;
+		case 10:
+			four_by_four();
+			break;
+		case 11:
+			pyramid_game();
+			break;
         default:
             std::cout << "Invalid choice. Try again.\n";
             break;

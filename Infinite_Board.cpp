@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <iostream>
 #include <limits>
+
+
 Infinite_Board::Infinite_Board()
     : bgf::Board<char>(3, 3, BLANK) {
 }
@@ -10,7 +12,7 @@ bool Infinite_Board::update_board(const bgf::Move<char>& move) {
     int x = move.get_x();
     int y = move.get_y();
     char player_symbol = move.get_symbol();
-
+    
 
     if (!in_bounds(x, y) || board[x][y] != BLANK) {
         return false;
@@ -53,7 +55,7 @@ std::vector<bgf::Move<char>> Infinite_Board::get_valid_moves(char symbol) const 
 
     for (int i = 0; i < rows; ++i) {
         for (int j = 0; j < columns; ++j) {
-            if (board[i][j] == BLANK) {
+            if (board[i][j] == BLANK) { 
                 moves.emplace_back(i, j, symbol);
             }
         }
