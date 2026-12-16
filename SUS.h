@@ -12,6 +12,8 @@ private:
 
 public:
     SUS_Board();
+	int get_score_S() const { return score_S; }
+	int get_score_U() const { return score_U; }
     bool update_board(const bgf::Move<char>& move) override;
     bool is_win(const bgf::Player<char>& player) const override;
     bool is_lose(const bgf::Player<char>& player) const override;
