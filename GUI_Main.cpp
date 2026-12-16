@@ -1,12 +1,12 @@
 #define NOMINMAX
 #include <windows.h>
-
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
-
 #include "BoardGame_Framework.h"
 #include "Numerical-XO.h"
 #include "Infinite_Board.h"
@@ -21,404 +21,343 @@
 #include "Pyramid_Game.h"
 
 enum GameId {
-    GAME_NUMERICAL, GAME_INFINITY, GAME_MEMORY, GAME_SUS, GAME_FOUR_IN_ROW,
-    GAME_FIVE_BY_FIVE, GAME_WORD, GAME_MISERE, GAME_DIAMOND, GAME_FOUR_BY_FOUR,
-    GAME_PYRAMID, GAME_COUNT
+    NUM_GAME, INFINITY_GAME, MEMORY_GAME, SUS_GAME, FOUR_ROW,
+    FIVE_GAME, WORD_GAME, MISERE_GAME, DIAMOND_GAME, FOUR_GAME, PYRAMID_GAME, GAME_COUNT
 };
-
-const char* GAME_NAMES[GAME_COUNT] = {
+const char* names[GAME_COUNT] = {
     "Numerical Tic-Tac-Toe", "Infinity Tic-Tac-Toe", "Memory Tic-Tac-Toe", "SUS",
     "Four-in-a-row", "5 x 5 Tic-Tac-Toe", "Word Tic-Tac-Toe", "Misere Tic-Tac-Toe",
     "Diamond Tic-Tac-Toe", "4 x 4 Tic-Tac-Toe", "Pyramid Tic-Tac-Toe"
 };
+constexpr int BACK_ID = 11, AGAIN_ID = 12, MENU_ID = 100, CELL_ID = 1000, NUMBER_ID = 2000;
+constexpr int HUMAN_MODE = 0, RANDOM_MODE = 1, SMART_MODE = 2;
+constexpr UINT_PTR BOT_TIMER = 1;
 
-constexpr int ID_VS_COMPUTER = 10;
-constexpr int ID_BACK        = 11;
-constexpr int ID_AGAIN       = 12;
-constexpr int ID_MENU_GAME   = 100;
-constexpr int ID_CELL        = 1000;
-constexpr int ID_NUMBER      = 2000;
-
-constexpr int CLIENT_W = 500;
-constexpr int CLIENT_H = 580;
-constexpr int GRID_Y   = 120;
-
-HWND  g_hwnd;
-HFONT g_font, g_cellFont, g_titleFont;
-
-std::vector<HWND> g_menuControls;
-std::vector<HWND> g_gameControls;
-std::vector<std::vector<HWND>> g_cells;
-std::vector<HWND> g_numberButtons;
-HWND g_vsComputerBox, g_statusLabel, g_infoLabel, g_againButton, g_letterBox;
-
-int  g_gameId = 0;
-bool g_vsComputer = false;
-
-std::unique_ptr<bgf::GameEngine<char>> g_game;
-std::unique_ptr<bgf::GameEngine<int>>  g_numGame;
-std::shared_ptr<NumericalBoard> g_numBoard;
-std::shared_ptr<SUS_Board>      g_susBoard;
-
-int g_selectedNumber = 0;
-int g_fromRow = -1, g_fromCol = -1;
-
-void UpdateScreen(const std::string& note = "");
+HWND windowHandle, choices[2], statusLabel, infoLabel, againButton, letterBox;
+HFONT normalFont, titleFont, cellFont;
+std::vector<HWND> menuControls, gameControls, numbers;
+std::vector<std::vector<HWND>> cells;
+std::unique_ptr<bgf::GameEngine<char>> game;
+std::unique_ptr<bgf::GameEngine<int>> numGame;
+std::shared_ptr<NumericalBoard> numBoard;
+std::shared_ptr<SUS_Board> susBoard;
+int gameId, selectedNumber, fromRow = -1, fromCol = -1;
 
 HFONT MakeFont(int height, int weight) {
     return CreateFontA(height, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
 }
 
-HWND MakeControl(std::vector<HWND>& list, const char* type, const char* text, DWORD style,
-                 int x, int y, int w, int h, int id, HFONT font) {
+
+struct Item { HWND handle; int x, y, w, h; };
+std::vector<Item> layout;
+size_t menuSize = 0;
+int designHeight = 465;
+
+HWND MakeControl(const char* type, const char* text, DWORD style,
+    int x, int y, int w, int h, int id = 0, HFONT font = nullptr) {
     HWND ctrl = CreateWindowA(type, text, WS_VISIBLE | WS_CHILD | style, x, y, w, h,
-                              g_hwnd, (HMENU)(INT_PTR)id, nullptr, nullptr);
-    SendMessageA(ctrl, WM_SETFONT, (WPARAM)font, TRUE);
-    list.push_back(ctrl);
+        windowHandle, (HMENU)(INT_PTR)id, nullptr, nullptr);
+    SendMessageA(ctrl, WM_SETFONT, (WPARAM)(font ? font : normalFont), TRUE);
+    layout.push_back({ ctrl, x, y, w, h });
+    (menuSize ? gameControls : menuControls).push_back(ctrl);
     return ctrl;
 }
 
-std::string CellText(char c) { return std::string(1, c); }
-std::string CellText(int v)  { return (v >= 1 && v <= 9) ? std::to_string(v) : ""; }
-
-struct Snapshot {
-    std::vector<std::vector<std::string>> cells;
-    bgf::GameStatus status = bgf::GameStatus::IN_PROGRESS;
-    std::string message;
-    std::string turn;
-};
-
-template <class T>
-Snapshot TakeSnapshot(const bgf::GameEngine<T>& game) {
-    Snapshot s;
-    s.status  = game.get_status();
-    s.message = game.get_status_message();
-    s.turn    = game.get_current_player().get_name();
-
-    std::vector<std::vector<T>> matrix;
-    if (s.status == bgf::GameStatus::IN_PROGRESS) matrix = game.get_board().get_display_matrix();
-    else                                          matrix = game.get_board().get_board_matrix();
-
-    for (const auto& row : matrix) {
-        std::vector<std::string> textRow;
-        for (T value : row) textRow.push_back(CellText(value));
-        s.cells.push_back(textRow);
+void ResizeScreen() {
+    RECT area{};
+    GetClientRect(windowHandle, &area);
+    int width = area.right, height = area.bottom;
+    if (width <= 0 || height <= 0) return;
+    bool menu = gameControls.empty();
+    int baseHeight = menu ? 465 : designHeight;
+    double scale = std::min(width / 500.0, height / double(baseHeight));
+    double sx = menu ? std::min(width / 500.0, scale * 1.35) : scale;
+    int left = int((width - 500 * sx) / 2), top = int((height - baseHeight * scale) / 2);
+    HFONT oldNormal = normalFont, oldTitle = titleFont, oldCell = cellFont;
+    normalFont = MakeFont(int(18 * scale), FW_NORMAL);
+    titleFont = MakeFont(int(32 * scale), FW_BOLD);
+    cellFont = MakeFont(int(40 * scale), FW_BOLD);
+    for (size_t i = 0; i < layout.size(); ++i) {
+        auto a = layout[i];
+        HFONT font = i == 0 ? titleFont : normalFont;
+        int id = GetDlgCtrlID(a.handle);
+        if (id >= CELL_ID && id < NUMBER_ID) font = cellFont;
+        SendMessageA(a.handle, WM_SETFONT, (WPARAM)font, TRUE);
+        if ((i < menuSize) == menu)
+            MoveWindow(a.handle, left + int(a.x * sx), top + int(a.y * scale),
+                int(a.w * sx), int(a.h * scale), TRUE);
     }
-    return s;
-}
-
-template <class T>
-void LetComputerPlay(bgf::GameEngine<T>& game) {
-    while (game.get_status() == bgf::GameStatus::IN_PROGRESS &&
-           game.get_current_player().get_type() != bgf::PlayerType::HUMAN) {
-        if (!game.step_ai()) break;
-    }
-}
-
-bool IsOver() {
-    if (g_numGame) return g_numGame->get_status() != bgf::GameStatus::IN_PROGRESS;
-    return g_game->get_status() != bgf::GameStatus::IN_PROGRESS;
-}
-
-std::shared_ptr<bgf::Board<char>> MakeBoard(int gameId) {
-    switch (gameId) {
-    case GAME_INFINITY:     return std::make_shared<Infinite_Board>();
-    case GAME_MEMORY:       return std::make_shared<MemoryBoard>();
-    case GAME_SUS:          g_susBoard = std::make_shared<SUS_Board>(); return g_susBoard;
-    case GAME_FOUR_IN_ROW:  return std::make_shared<Four_In_A_Row>();
-    case GAME_FIVE_BY_FIVE: return std::make_shared<FiveByFiveBoard>();
-    case GAME_WORD:         return std::make_shared<WordBoard>();
-    case GAME_MISERE:       return std::make_shared<MisereBoard>();
-    case GAME_DIAMOND:      return std::make_shared<DiamondBoard>();
-    case GAME_FOUR_BY_FOUR: return std::make_shared<FourByFourBoard>();
-    default:                return std::make_shared<PyramidBoard>();
-    }
-}
-
-std::shared_ptr<bgf::Player<char>> MakeComputer(int gameId, const std::string& name, char symbol) {
-    if (gameId == GAME_PYRAMID)      return std::make_shared<PyramidMinimaxPlayer>(name, symbol);
-    if (gameId == GAME_FOUR_BY_FOUR) return std::make_shared<FourByFourAIPlayer>(name, symbol);
-    return std::make_shared<bgf::RandomPlayer<char>>(name, symbol);
+    DeleteObject(oldNormal);
+    DeleteObject(oldTitle);
+    DeleteObject(oldCell);
 }
 
 void BuildMenu() {
-    MakeControl(g_menuControls, "STATIC", "FCAI Board Games", SS_CENTER,
-                0, 20, CLIENT_W, 45, 0, g_titleFont);
-
-    g_vsComputerBox = MakeControl(g_menuControls, "BUTTON", "Play against the computer",
-                                  BS_AUTOCHECKBOX, 130, 75, 260, 26, ID_VS_COMPUTER, g_font);
-
-    for (int i = 0; i < GAME_COUNT; ++i) {
-        int x = 20 + (i % 2) * 245;
-        int y = 120 + (i / 2) * 55;
-        MakeControl(g_menuControls, "BUTTON", GAME_NAMES[i], 0, x, y, 225, 45, ID_MENU_GAME + i, g_font);
+    MakeControl("STATIC", "FCAI Board Games", SS_CENTER, 0, 8, 500, 40, 0, titleFont);
+    for (int i = 0; i < 2; ++i) {
+        int x = 15 + i * 245;
+        MakeControl("STATIC", i ? "Player 2" : "Player 1", SS_CENTER, x, 50, 75, 25);
+        choices[i] = MakeControl("COMBOBOX", "", CBS_DROPDOWNLIST | WS_VSCROLL,
+            x + 78, 47, 150, 125, 20 + i);
+        for (const char* label : { "Human", "Random", "Smart AI" })
+            SendMessageA(choices[i], CB_ADDSTRING, 0, (LPARAM)label);
+        SendMessageA(choices[i], CB_SETCURSEL, 0, 0);
     }
+    MakeControl("STATIC", "Smart AI: Pyramid and 4 x 4 only", SS_CENTER, 0, 84, 500, 24);
+    for (int i = 0; i < GAME_COUNT; ++i)
+        MakeControl("BUTTON", names[i], 0, 15 + i % 2 * 245, 115 + i / 2 * 57, 225, 46, MENU_ID + i);
+    menuSize = layout.size();
+}
+
+std::shared_ptr<bgf::Board<char>> MakeBoard() {
+    switch (gameId) {
+    case INFINITY_GAME: return std::make_shared<Infinite_Board>();
+    case MEMORY_GAME: return std::make_shared<MemoryBoard>();
+    case SUS_GAME: susBoard = std::make_shared<SUS_Board>(); return susBoard;
+    case FOUR_ROW: return std::make_shared<Four_In_A_Row>();
+    case FIVE_GAME: return std::make_shared<FiveByFiveBoard>();
+    case WORD_GAME: return std::make_shared<WordBoard>();
+    case MISERE_GAME: return std::make_shared<MisereBoard>();
+    case DIAMOND_GAME: return std::make_shared<DiamondBoard>();
+    case FOUR_GAME: return std::make_shared<FourByFourBoard>();
+    default: return std::make_shared<PyramidBoard>();
+    }
+}
+
+template<class T>
+std::shared_ptr<bgf::Player<T>> MakePlayer(int mode, T symbol, std::string name) {
+    if (mode == RANDOM_MODE) return std::make_shared<bgf::RandomPlayer<T>>(name + " (Random)", symbol);
+    if constexpr (std::is_same_v<T, char>) {
+        if (mode == SMART_MODE) {
+            if (gameId == PYRAMID_GAME) return std::make_shared<PyramidMinimaxPlayer>(name + " (AI)", symbol);
+            return std::make_shared<FourByFourAIPlayer>(name + " (AI)", symbol);
+        }
+    }
+    return std::make_shared<bgf::Player<T>>(name, symbol, bgf::PlayerType::HUMAN);
 }
 
 void BuildGameScreen(int rows, int cols) {
-    MakeControl(g_gameControls, "BUTTON", "Back to Menu", 0, 10, 10, 140, 32, ID_BACK, g_font);
-    g_againButton = MakeControl(g_gameControls, "BUTTON", "Play Again", 0, 160, 10, 140, 32, ID_AGAIN, g_font);
-    ShowWindow(g_againButton, SW_HIDE);
-    g_statusLabel = MakeControl(g_gameControls, "STATIC", "", SS_CENTER, 0, 55, CLIENT_W, 25, 0, g_font);
-    g_infoLabel   = MakeControl(g_gameControls, "STATIC", "", SS_CENTER, 0, 85, CLIENT_W, 25, 0, g_font);
-
-    int cell = (cols <= 3) ? 100 : 65;
-    int left = (CLIENT_W - cols * cell) / 2;
-    g_cells.assign(rows, std::vector<HWND>(cols, nullptr));
+    MakeControl("BUTTON", "Back to Menu", 0, 10, 10, 140, 32, BACK_ID);
+    againButton = MakeControl("BUTTON", "Play Again", 0, 160, 10, 140, 32, AGAIN_ID);
+    statusLabel = MakeControl("STATIC", "", SS_CENTER, 0, 55, 500, 25);
+    infoLabel = MakeControl("STATIC", "", SS_CENTER, 0, 85, 500, 25);
+    int cell = std::min(105, 470 / cols), left = (500 - cols * cell) / 2;
+    cells.assign(rows, std::vector<HWND>(cols));
     for (int r = 0; r < rows; ++r)
         for (int c = 0; c < cols; ++c)
-            g_cells[r][c] = MakeControl(g_gameControls, "BUTTON", "", 0,
-                left + c * cell, GRID_Y + r * cell, cell, cell, ID_CELL + r * 10 + c, g_cellFont);
-
-    int below = GRID_Y + rows * cell + 15;
-
-    if (g_gameId == GAME_NUMERICAL) {
-        for (int n = 1; n <= 9; ++n) {
-            std::string text = std::to_string(n);
-            g_numberButtons.push_back(MakeControl(g_gameControls, "BUTTON", text.c_str(), 0,
-                10 + (n - 1) * 54, below, 48, 45, ID_NUMBER + n, g_font));
-        }
+            cells[r][c] = MakeControl("BUTTON", "", 0, left + c * cell, 120 + r * cell,
+                cell, cell, CELL_ID + r * 10 + c, cellFont);
+    int below = 135 + rows * cell;
+    designHeight = below + 5;
+    if (numGame) {
+        designHeight += 55;
+        for (int n = 1; n <= 9; ++n)
+            numbers.push_back(MakeControl("BUTTON", std::to_string(n).c_str(), 0,
+                10 + (n - 1) * 54, below, 48, 45, NUMBER_ID + n));
     }
-    if (g_gameId == GAME_WORD) {
-        MakeControl(g_gameControls, "STATIC", "Letter:", 0, 150, below + 8, 60, 24, 0, g_font);
-        g_letterBox = MakeControl(g_gameControls, "EDIT", "", WS_BORDER | ES_CENTER | ES_UPPERCASE,
-                                  215, below + 4, 50, 32, 0, g_font);
-        SendMessageA(g_letterBox, EM_SETLIMITTEXT, 1, 0);
+    if (gameId == WORD_GAME) {
+        designHeight += 45;
+        MakeControl("STATIC", "Letter:", 0, 150, below + 8, 60, 24);
+        letterBox = MakeControl("EDIT", "", WS_BORDER | ES_CENTER | ES_UPPERCASE, 215, below, 50, 32);
+        SendMessageA(letterBox, EM_SETLIMITTEXT, 1, 0);
     }
+    ResizeScreen();
 }
 
 void ClearGameScreen() {
-    for (HWND h : g_gameControls) DestroyWindow(h);
-    g_gameControls.clear();
-    g_cells.clear();
-    g_numberButtons.clear();
-    g_letterBox = nullptr;
-    g_game.reset();
-    g_numGame.reset();
-    g_numBoard.reset();
-    g_susBoard.reset();
-}
-
-void ShowMenu() {
-    ClearGameScreen();
-    for (HWND h : g_menuControls) ShowWindow(h, SW_SHOW);
-}
-
-void StartGame(int gameId, bool vsComputer) {
-    ClearGameScreen();
-    for (HWND h : g_menuControls) ShowWindow(h, SW_HIDE);
-
-    g_gameId = gameId;
-    g_vsComputer = vsComputer;
-    g_selectedNumber = 0;
-    g_fromRow = g_fromCol = -1;
-
-    int rows, cols;
-
-    if (gameId == GAME_NUMERICAL) {
-        g_numBoard = std::make_shared<NumericalBoard>();
-        auto p1 = std::make_shared<bgf::Player<int>>("Player 1 (odd)", 1, bgf::PlayerType::HUMAN);
-        std::shared_ptr<bgf::Player<int>> p2;
-        if (vsComputer) p2 = std::make_shared<bgf::RandomPlayer<int>>("Computer (even)", 2);
-        else            p2 = std::make_shared<bgf::Player<int>>("Player 2 (even)", 2, bgf::PlayerType::HUMAN);
-
-        std::array<std::shared_ptr<bgf::Player<int>>, 2> players = { p1, p2 };
-        g_numGame = std::make_unique<bgf::GameEngine<int>>(g_numBoard, players, nullptr);
-        rows = g_numBoard->get_rows();
-        cols = g_numBoard->get_columns();
-    }
-    else {
-        char s1 = 'X', s2 = 'O';
-        if (gameId == GAME_SUS) { s1 = 'S'; s2 = 'U'; }
-
-        auto board = MakeBoard(gameId);
-        auto p1 = std::make_shared<bgf::Player<char>>(std::string("Player ") + s1, s1, bgf::PlayerType::HUMAN);
-        std::shared_ptr<bgf::Player<char>> p2;
-        if (vsComputer) p2 = MakeComputer(gameId, "Computer (" + std::string(1, s2) + ")", s2);
-        else            p2 = std::make_shared<bgf::Player<char>>(std::string("Player ") + s2, s2, bgf::PlayerType::HUMAN);
-
-        std::array<std::shared_ptr<bgf::Player<char>>, 2> players = { p1, p2 };
-        g_game = std::make_unique<bgf::GameEngine<char>>(board, players, nullptr);
-        rows = board->get_rows();
-        cols = board->get_columns();
-    }
-
-    BuildGameScreen(rows, cols);
-    UpdateScreen();
+    KillTimer(windowHandle, BOT_TIMER);
+    for (HWND h : gameControls) DestroyWindow(h);
+    layout.resize(menuSize);
+    gameControls.clear();
+    cells.clear();
+    numbers.clear();
+    letterBox = nullptr;
+    game.reset(); numGame.reset(); numBoard.reset(); susBoard.reset();
+    selectedNumber = 0;
+    fromRow = fromCol = -1;
 }
 
 std::string DefaultInfo() {
-    switch (g_gameId) {
-    case GAME_SUS:
-        return "Score S: " + std::to_string(g_susBoard->get_score_S()) +
-               "      Score U: " + std::to_string(g_susBoard->get_score_U());
-    case GAME_NUMERICAL:    return "Pick a number below, then click a cell";
-    case GAME_WORD:         return "Type a letter in the box, then click a cell";
-    case GAME_FOUR_IN_ROW:  return "Click a column to drop your mark";
-    case GAME_FOUR_BY_FOUR: return "Click your piece, then an adjacent empty cell";
-    case GAME_MEMORY:       return "Marks are hidden - remember them!";
-    case GAME_INFINITY:     return "After 6 moves the oldest mark disappears";
-    case GAME_FIVE_BY_FIVE: return "Most three-in-a-row lines wins (24 moves)";
-    default:                return "";
+    switch (gameId) {
+    case SUS_GAME: return "Score S: " + std::to_string(susBoard->get_score_S()) +
+        "      Score U: " + std::to_string(susBoard->get_score_U());
+    case NUM_GAME: return "Pick a number below, then click a cell";
+    case WORD_GAME: return "Type a letter in the box, then click a cell";
+    case FOUR_ROW: return "Click a column to drop your mark";
+    case FOUR_GAME: return "Click your piece, then an adjacent empty cell";
+    case MEMORY_GAME: return "Marks are hidden - remember them!";
+    case INFINITY_GAME: return "After 6 moves the oldest mark disappears";
+    case FIVE_GAME: return "Most three-in-a-row lines wins (24 moves)";
+    default: return "";
     }
 }
 
-void UpdateScreen(const std::string& note) {
-    Snapshot s = g_numGame ? TakeSnapshot(*g_numGame) : TakeSnapshot(*g_game);
-    bool over = (s.status != bgf::GameStatus::IN_PROGRESS);
+std::string CellText(char c) { return std::string(1, c); }
+std::string CellText(int n) { return n >= 1 && n <= 9 ? std::to_string(n) : ""; }
 
-    for (size_t r = 0; r < s.cells.size(); ++r) {
-        for (size_t c = 0; c < s.cells[r].size(); ++c) {
-            SetWindowTextA(g_cells[r][c], s.cells[r][c].c_str());
-            ShowWindow(g_cells[r][c], s.cells[r][c] == "#" ? SW_HIDE : SW_SHOW);
-        }
-    }
-
-    std::string status = over ? s.message : "Turn: " + s.turn;
-    SetWindowTextA(g_statusLabel, status.c_str());
-
-    std::string info = note.empty() ? DefaultInfo() : note;
-    if (over && g_gameId != GAME_SUS) info = "";
-    SetWindowTextA(g_infoLabel, info.c_str());
-
-    ShowWindow(g_againButton, over ? SW_SHOW : SW_HIDE);
-
-    if (g_numGame) {
-        bool oddTurn = (g_numGame->get_current_player().get_symbol() == 1);
-        for (int n = 1; n <= 9; ++n) {
-            bool allowed = !over && !g_numBoard->is_used(n) && ((n % 2 == 1) == oddTurn);
-            EnableWindow(g_numberButtons[n - 1], allowed);
-        }
-    }
+template<class T>
+bool HumanTurn(const bgf::GameEngine<T>& engine) {
+    return engine.get_status() == bgf::GameStatus::IN_PROGRESS &&
+        engine.get_current_player().get_type() == bgf::PlayerType::HUMAN;
 }
 
-void PlayHumanMove(const bgf::Move<char>& move) {
-    if (!g_game->submit_move(move)) {
-        UpdateScreen("Invalid move, try again");
+template<class T>
+void UpdateScreen(const bgf::GameEngine<T>& engine, std::string note = "") {
+    bool over = engine.get_status() != bgf::GameStatus::IN_PROGRESS;
+    bool human = HumanTurn(engine);
+    const auto& player = engine.get_current_player();
+    auto matrix = over ? engine.get_board().get_board_matrix() : engine.get_board().get_display_matrix();
+    for (size_t r = 0; r < cells.size(); ++r)
+        for (size_t c = 0; c < cells[r].size(); ++c) {
+            std::string text = CellText(matrix[r][c]);
+            SetWindowTextA(cells[r][c], text.c_str());
+            ShowWindow(cells[r][c], text == "#" ? SW_HIDE : SW_SHOW);
+        }
+    std::string status = over ? engine.get_status_message() : "Turn: " + player.get_name();
+    SetWindowTextA(statusLabel, status.c_str());
+    if (note.empty() && (human || gameId == SUS_GAME)) note = DefaultInfo();
+    SetWindowTextA(infoLabel, note.c_str());
+    ShowWindow(againButton, over ? SW_SHOW : SW_HIDE);
+    if (letterBox) EnableWindow(letterBox, human);
+    if (numGame)
+        for (int n = 1; n <= 9; ++n)
+            EnableWindow(numbers[n - 1], human && !numBoard->is_used(n) &&
+                (n % 2 == 1) == (player.get_symbol() == 1));
+  
+    if (!over && !human) SetTimer(windowHandle, BOT_TIMER, 500, nullptr);
+}
+
+void StartGame(int id) {
+    int a = int(SendMessageA(choices[0], CB_GETCURSEL, 0, 0));
+    int b = int(SendMessageA(choices[1], CB_GETCURSEL, 0, 0));
+    if ((a == SMART_MODE || b == SMART_MODE) && id != FOUR_GAME && id != PYRAMID_GAME) {
+        MessageBoxA(windowHandle, "Choose Human or Random for this game.", "Smart AI unavailable", MB_OK);
         return;
     }
-    LetComputerPlay(*g_game);
-    UpdateScreen();
+    ClearGameScreen();
+    for (HWND h : menuControls) ShowWindow(h, SW_HIDE);
+    gameId = id;
+    if (id == NUM_GAME) {
+        numBoard = std::make_shared<NumericalBoard>();
+        auto players = std::array{ MakePlayer(a, 1, "Player 1 (odd)"), MakePlayer(b, 2, "Player 2 (even)") };
+        numGame = std::make_unique<bgf::GameEngine<int>>(numBoard, players, nullptr);
+        BuildGameScreen(numBoard->get_rows(), numBoard->get_columns());
+        UpdateScreen(*numGame);
+    }
+    else {
+        auto board = MakeBoard();
+        char first = id == SUS_GAME ? 'S' : 'X', second = id == SUS_GAME ? 'U' : 'O';
+        auto players = std::array{ MakePlayer(a, first, std::string("Player ") + first),
+                                  MakePlayer(b, second, std::string("Player ") + second) };
+        game = std::make_unique<bgf::GameEngine<char>>(board, players, nullptr);
+        BuildGameScreen(board->get_rows(), board->get_columns());
+        UpdateScreen(*game);
+    }
 }
 
-void OnNumberClick(int n) {
-    g_selectedNumber = n;
-    UpdateScreen("Selected number " + std::to_string(n) + " - now click a cell");
+template<class T>
+void ComputerTurn(bgf::GameEngine<T>& engine) {
+    if (HumanTurn(engine) || engine.get_status() != bgf::GameStatus::IN_PROGRESS) return;
+    if (engine.step_ai()) UpdateScreen(engine);
+    else {
+        SetWindowTextA(infoLabel, "Computer could not play. Check valid moves.");
+        ShowWindow(againButton, SW_SHOW);
+    }
 }
 
 void OnCellClick(int r, int c) {
-    if (IsOver()) return;
-
-    if (g_numGame) {
-        if (g_selectedNumber == 0) { UpdateScreen("Pick a number first"); return; }
-        if (!g_numGame->submit_move(bgf::Move<int>(r, c, g_selectedNumber))) {
-            UpdateScreen("Invalid move, try again");
-            return;
-        }
-        g_selectedNumber = 0;
-        LetComputerPlay(*g_numGame);
-        UpdateScreen();
-        return;
+    if (numGame) {
+        if (!HumanTurn(*numGame)) return;
+        if (!selectedNumber) return UpdateScreen(*numGame, "Pick a number first");
+        if (!numGame->submit_move(bgf::Move<int>(r, c, selectedNumber)))
+            return UpdateScreen(*numGame, "Invalid move, try again");
+        selectedNumber = 0;
+        return UpdateScreen(*numGame);
     }
-
-    char sym = g_game->get_current_player().get_symbol();
-
-    if (g_gameId == GAME_FOUR_IN_ROW) {
-        PlayHumanMove(bgf::Move<char>(0, c, sym));
+    if (!game || !HumanTurn(*game)) return;
+    char sym = game->get_current_player().get_symbol();
+    if (gameId == FOUR_ROW) r = 0;
+    if (gameId == WORD_GAME) {
+        char text[4]{};
+        GetWindowTextA(letterBox, text, 4);
+        unsigned char ch = static_cast<unsigned char>(text[0]);
+        if (!std::isalpha(ch)) return UpdateScreen(*game, "Type a letter (A-Z) first");
+        sym = char(std::toupper(ch));
     }
-    else if (g_gameId == GAME_WORD) {
-        char text[4] = {};
-        GetWindowTextA(g_letterBox, text, 4);
-        if (!std::isalpha((unsigned char)text[0])) {
-            UpdateScreen("Type a letter (A-Z) in the box first");
-            return;
+    if (gameId == FOUR_GAME) {
+        if (game->get_board().get_cell(r, c) == sym) {
+            fromRow = r; fromCol = c;
+            return UpdateScreen(*game, "Piece selected - now click an adjacent empty cell");
         }
-        PlayHumanMove(bgf::Move<char>(r, c, (char)std::toupper((unsigned char)text[0])));
+        if (fromRow < 0) return UpdateScreen(*game, "Click one of your own pieces first");
     }
-    else if (g_gameId == GAME_FOUR_BY_FOUR) {
-        if (g_game->get_board().get_cell(r, c) == sym) {
-            g_fromRow = r;
-            g_fromCol = c;
-            UpdateScreen("Piece selected - now click an adjacent empty cell");
-        }
-        else if (g_fromRow < 0) {
-            UpdateScreen("Click one of your own pieces first");
-        }
-        else {
-            int fromRow = g_fromRow, fromCol = g_fromCol;
-            g_fromRow = g_fromCol = -1;
-            PlayHumanMove(bgf::Move<char>(r, c, sym, fromRow, fromCol));
-        }
-    }
-    else {
-        PlayHumanMove(bgf::Move<char>(r, c, sym));
-    }
+    auto move = fromRow < 0 ? bgf::Move<char>(r, c, sym) : bgf::Move<char>(r, c, sym, fromRow, fromCol);
+    fromRow = fromCol = -1;
+    UpdateScreen(*game, game->submit_move(move) ? "" : "Invalid move, try again");
 }
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_CREATE:
-        g_hwnd = hwnd;
-        g_font      = MakeFont(18, FW_NORMAL);
-        g_cellFont  = MakeFont(40, FW_BOLD);
-        g_titleFont = MakeFont(32, FW_BOLD);
+        windowHandle = hwnd;
         BuildMenu();
+        ResizeScreen();
         return 0;
-
+    case WM_SIZE:
+        if (menuSize && wParam != SIZE_MINIMIZED) ResizeScreen();
+        return 0;
+    case WM_TIMER:
+        if (wParam == BOT_TIMER) {
+            KillTimer(hwnd, BOT_TIMER);
+            if (numGame) ComputerTurn(*numGame);
+            else if (game) ComputerTurn(*game);
+        }
+        return 0;
     case WM_COMMAND: {
         int id = LOWORD(wParam);
-
-        if (id == ID_BACK) {
-            ShowMenu();
+        if (id == BACK_ID) {
+            ClearGameScreen();
+            ResizeScreen();
+            for (HWND h : menuControls) ShowWindow(h, SW_SHOW);
         }
-        else if (id == ID_AGAIN) {
-            StartGame(g_gameId, g_vsComputer);
+        else if (id == AGAIN_ID) StartGame(gameId);
+        else if (id >= MENU_ID && id < MENU_ID + GAME_COUNT) StartGame(id - MENU_ID);
+        else if (id > NUMBER_ID && id <= NUMBER_ID + 9 && numGame && HumanTurn(*numGame)) {
+            selectedNumber = id - NUMBER_ID;
+            UpdateScreen(*numGame, "Selected number " + std::to_string(selectedNumber) + " - now click a cell");
         }
-        else if (id >= ID_MENU_GAME && id < ID_MENU_GAME + GAME_COUNT) {
-            bool vsComputer = (SendMessageA(g_vsComputerBox, BM_GETCHECK, 0, 0) == BST_CHECKED);
-            StartGame(id - ID_MENU_GAME, vsComputer);
-        }
-        else if (id > ID_NUMBER && id <= ID_NUMBER + 9) {
-            OnNumberClick(id - ID_NUMBER);
-        }
-        else if (id >= ID_CELL && id < ID_CELL + 100) {
-            OnCellClick((id - ID_CELL) / 10, (id - ID_CELL) % 10);
-        }
+        else if (id >= CELL_ID && id < CELL_ID + 100)
+            OnCellClick((id - CELL_ID) / 10, (id - CELL_ID) % 10);
         return 0;
     }
-
     case WM_DESTROY:
+        KillTimer(hwnd, BOT_TIMER);
         PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
-    WNDCLASSA wc = {};
-    wc.lpfnWndProc   = WindowProc;
-    wc.hInstance     = hInstance;
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
+    WNDCLASSA wc{};
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = instance;
     wc.lpszClassName = "BoardGamesWindow";
-    wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-    RegisterClassA(&wc);
-
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT rect = { 0, 0, CLIENT_W, CLIENT_H };
-    AdjustWindowRect(&rect, style, FALSE);
-
-    HWND hwnd = CreateWindowA("BoardGamesWindow", "FCAI Board Games", style,
-        CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
-        nullptr, nullptr, hInstance, nullptr);
-
-    ShowWindow(hwnd, nCmdShow);
-
-    MSG msg;
-    while (GetMessageA(&msg, nullptr, 0, 0)) {
+    if (!RegisterClassA(&wc)) return 1;
+    HWND hwnd = CreateWindowA(wc.lpszClassName, "FCAI Board Games", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 800, 650, nullptr, nullptr, instance, nullptr);
+    if (!hwnd) return 1;
+    ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+    MSG msg{};
+    while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
-    return 0;
+    DeleteObject(normalFont);
+    DeleteObject(titleFont);
+    DeleteObject(cellFont);
+    return int(msg.wParam);
 }
